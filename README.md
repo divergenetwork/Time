@@ -9,10 +9,8 @@ instant or on a cron schedule, with a chat message.
 | `now` | the time now, in UTC and in a zone |
 | `convert` | reads a time, written exactly or in words, and says it in a zone |
 | `duration` | the time between two moments |
-| `wake_at` | wakes the agent once, at an instant |
-| `schedule` | wakes the agent on a cron schedule, read in a zone |
-| `preview_schedule` | the firings of a cron expression |
-| `list_wakeups` | the agent's wakeups and schedules |
+| `wakeup` | wakes the agent once at an instant, or on a cron schedule, a number of times or until cancelled |
+| `list_wakeups` | the agent's wakeups |
 | `cancel_wakeup` | cancels one |
 
 The [document](Time/.diverge/DIVERGE.md) says how to give an agent the

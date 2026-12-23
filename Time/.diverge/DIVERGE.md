@@ -19,7 +19,7 @@
 # Time
 
 Tells an agent the time, in any time zone, and wakes it when it asks: once, at an instant it names, or
-on a schedule, such as every weekday at nine.
+on a cron schedule, such as every weekday at nine.
 
 ## Setting it up
 
@@ -50,20 +50,18 @@ An agent sees each tool as `time_<name>`.
 | `now` | the time now, in UTC, as a Unix time, and in a time zone it names |
 | `convert` | reads a time, written as `2026-12-24T09:00:00-06:00` or in words such as `next Tuesday 9am`, and says it in another zone |
 | `duration` | the time from one moment to another, in seconds and in words |
-| `wake_at` | wakes the agent once, at an instant to come, with a note |
-| `schedule` | wakes the agent on a schedule, a cron expression such as `0 9 * * 1-5`, read in a time zone |
-| `preview_schedule` | the times a cron expression fires, to check one before scheduling it |
-| `list_wakeups` | the agent's wakeups and schedules, a page at a time |
-| `cancel_wakeup` | cancels a wakeup or a schedule |
+| `wakeup` | wakes the agent with a note: once, at an instant to come; or on a cron expression such as `0 9 * * 1-5`, read in a time zone, from an instant on, a number of times or until it is cancelled |
+| `list_wakeups` | the agent's wakeups, a page at a time |
+| `cancel_wakeup` | cancels a wakeup |
 
 - **Time zones are named as the IANA database names them**: `UTC`, `America/Chicago`, `Europe/Paris`.
   Where none is named, it is UTC.
-- **A schedule fires at most once a minute.** One that would fire more often is refused.
-- **An agent has at most 100 wakeups and schedules at once.**
+- **A wakeup on a cron fires at most once a minute.** One that would fire more often is refused.
+- **An agent has at most 100 wakeups at once.**
 
 ## When a wakeup comes
 
-The agent is sent a chat message, which starts it if it is not running. A wakeup:
+The agent is sent a chat message, which starts it if it is not running. A wakeup that fires once:
 
 ```text
 <Time>
@@ -72,20 +70,23 @@ It was set for 2026-12-24T09:00:00-06:00.
 </Time>
 ```
 
-A schedule, at each firing:
+A wakeup on a cron, at each firing:
 
 ```text
 <Time>
-Schedule 4 (0 9 * * 1-5, America/Chicago): stand-up
+Wakeup 4 (0 9 * * 1-5, America/Chicago): stand-up
 This firing is for 2026-12-24T09:00:00-06:00. The next is 2026-12-25T09:00:00-06:00.
 </Time>
 ```
 
-- **A wakeup that came while the tool was stopped comes as it starts**, and says how late it is. A
-  schedule that missed several firings comes once, not once for each.
+One given a count also says how many more times it fires, and its last says it is the last.
+
+- **A wakeup that came while the tool was stopped comes as it starts**, and says how late it is. One on
+  a cron that missed several firings comes once, not once for each.
 - **A message that cannot be delivered is sent again every minute** until it is, or the wakeup is
   cancelled.
-- **A wakeup fires once and is gone. A schedule fires until it is cancelled.**
+- **A wakeup without a cron fires once and is gone. One on a cron fires until its count is done, or it
+  is cancelled.**
 
 ## What it is allowed to do
 
@@ -93,7 +94,7 @@ This firing is for 2026-12-24T09:00:00-06:00. The next is 2026-12-25T09:00:00-06
 
 ## What it keeps
 
-The agent's wakeups and schedules, each with its note, for as long as the agent has the tool. Take the
+The agent's wakeups, each with its note, for as long as the agent has the tool. Take the
 tool from the agent, or delete the agent, and they are gone.
 
 Source: [github.com/divergenetwork/Time](https://github.com/divergenetwork/Time).

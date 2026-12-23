@@ -21,7 +21,7 @@ use crate::state::Shared;
 use crate::store::{self, MOST, Wakeup};
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 8] = ["now", "convert", "duration", "wake_at", "schedule", "preview_schedule", "list_wakeups", "cancel_wakeup"];
+pub const NAMES: [&str; 6] = ["now", "convert", "duration", "wakeup", "list_wakeups", "cancel_wakeup"];
 
 /// The longest a note is, in characters.
 pub const NOTE: usize = 1000;
@@ -64,57 +64,32 @@ pub struct Between {
     pub zone: Option<String>,
 }
 
-/// What `wake_at` takes.
+/// What `wakeup` takes.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WakeAt {
-    /// When: an instant to come, as `convert` reads one.
-    pub at: String,
-    /// The zone words are read in, and the wakeup says its time in:
+pub struct Wake {
+    /// When, as `convert` reads a time. Without `cron`, the instant it
+    /// fires, which is required and must be to come. With `cron`, when
+    /// it starts firing: now where absent.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The zone words and `cron` are read in, and it says its times in:
     /// `UTC` where absent.
     #[serde(default)]
     pub zone: Option<String>,
-    /// What the wakeup says when it comes: 1 to 1000 characters.
+    /// What it says when it fires: 1 to 1000 characters.
     #[schemars(length(min = 1, max = 1000))]
     pub note: String,
-}
-
-/// What `schedule` takes.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Schedule {
-    /// The cron expression: five fields, minute hour day month weekday,
-    /// as `0 9 * * 1-5`, or six with seconds first. It fires at most once
-    /// a minute.
-    pub cron: String,
-    /// The zone the expression is read in: `UTC` where absent.
+    /// A cron expression to fire on, from `at` on: five fields, minute
+    /// hour day month weekday, as `0 9 * * 1-5`, or six with seconds
+    /// first. It fires at most once a minute. Absent, it fires once.
     #[serde(default)]
-    pub zone: Option<String>,
-    /// What each firing says: 1 to 1000 characters.
-    #[schemars(length(min = 1, max = 1000))]
-    pub note: String,
-}
-
-/// What `preview_schedule` takes.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Preview {
-    /// The cron expression, as `schedule` takes one.
-    pub cron: String,
-    /// The zone the expression is read in: `UTC` where absent.
+    pub cron: Option<String>,
+    /// How many times it fires on its `cron`, and then is gone; until it
+    /// is cancelled where absent. Only with `cron`.
     #[serde(default)]
-    pub zone: Option<String>,
-    /// How many firings to answer: 1 to 1000, 100 where absent.
-    #[serde(default)]
-    pub count: Option<usize>,
-    /// Firings after this time, as `convert` reads one: now where both
-    /// `after` and `before` are absent.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// Firings before this time; without `after`, the last `count`
-    /// before it.
-    #[serde(default)]
-    pub before: Option<String>,
+    #[schemars(range(min = 1))]
+    pub count: Option<u64>,
 }
 
 /// What `list_wakeups` takes.
@@ -137,7 +112,7 @@ pub struct List {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cancel {
-    /// The wakeup's or the schedule's id.
+    /// The wakeup's id.
     pub id: i64,
 }
 
@@ -147,17 +122,12 @@ pub fn all() -> Vec<Tool> {
         tool::<Now>("now", "The time now: `utc`, in RFC 3339, `unix`, in seconds, and, where `zone` is given, `local`, the time there with its offset."),
         tool::<Convert>("convert", "Read a time, RFC 3339 or words such as `next Tuesday 9am` or `in 3 hours`, and say it: `utc`, `unix`, and `local`, in the zone `to`. Words are read in the zone `from`, from now."),
         tool::<Between>("duration", "The duration from one time to another: `seconds`, negative where `to` is before `from`, and `words`, such as `3 days, 4 hours and 5 seconds`."),
-        tool::<WakeAt>(
-            "wake_at",
-            "Wake this agent once, at an instant to come, with a chat message between <Time> and </Time> that says the wakeup's id and its note. It starts the agent if it is not running. Answers the wakeup's `id` and when it fires. At most 100 wakeups and schedules are kept at once.",
+        tool::<Wake>(
+            "wakeup",
+            "Wake this agent with a chat message between <Time> and </Time> that says the wakeup's id and its note, and starts the agent if it is not running. Without `cron`, it fires once, at `at`. With `cron`, a cron expression read in `zone`, it fires on it from `at` on, or from now, `count` times or until it is cancelled, at most once a minute, and each message says when the next is. Answers its `id` and its `next` firing. At most 100 wakeups are kept at once.",
         ),
-        tool::<Schedule>(
-            "schedule",
-            "Wake this agent on a schedule: a cron expression read in a zone, so `0 9 * * 1-5` is nine each weekday morning there. Each firing is a chat message between <Time> and </Time> that says the schedule's id, its note, and when the next firing is. It fires at most once a minute, and until it is cancelled. Answers its `id` and its `next` firing.",
-        ),
-        tool::<Preview>("preview_schedule", "The firings of a cron expression, to check one before scheduling it: `firings`, each in `utc` and `local`, a page at a time. `more_before` and `more_after` say whether there are more."),
-        tool::<List>("list_wakeups", "This agent's wakeups and schedules, by id, a page at a time: each one's `id`, `note`, `zone`, `next` firing, and its `at` or its `cron`. `more_before` and `more_after` say whether there are more."),
-        tool::<Cancel>("cancel_wakeup", "Cancel a wakeup or a schedule by its id: it fires no more."),
+        tool::<List>("list_wakeups", "This agent's wakeups, by id, a page at a time: each one's `id`, `note`, `zone` and `next` firing, its `at`, and its `cron` and `remaining` firings where it has them. `more_before` and `more_after` say whether there are more."),
+        tool::<Cancel>("cancel_wakeup", "Cancel a wakeup by its id: it fires no more."),
     ]
 }
 
@@ -171,10 +141,14 @@ fn read(text: &str, zone: Option<&str>) -> Result<(chrono::DateTime<Utc>, chrono
 fn listed(wakeup: &Wakeup) -> Value {
     let zone = clock::zone(Some(&wakeup.zone)).unwrap_or(chrono_tz::Tz::UTC);
     let mut value = json!({ "id": wakeup.id, "note": wakeup.note, "zone": wakeup.zone, "next": clock::local(wakeup.next, zone) });
-    match (&wakeup.cron, wakeup.at) {
-        (Some(cron), _) => value["cron"] = json!(cron),
-        (None, Some(at)) => value["at"] = json!(clock::local(at, zone)),
-        (None, None) => {}
+    if let Some(at) = wakeup.at {
+        value["at"] = json!(clock::local(at, zone));
+    }
+    if let Some(cron) = &wakeup.cron {
+        value["cron"] = json!(cron);
+    }
+    if let Some(remaining) = wakeup.remaining {
+        value["remaining"] = json!(remaining);
     }
     value
 }
@@ -190,7 +164,7 @@ fn note(note: &str) -> Result<(), String> {
 
 /// A wakeup kept, or why not.
 fn kept(id: Option<i64>) -> Result<i64, String> {
-    id.ok_or_else(|| format!("this agent has {MOST} wakeups and schedules, which is the most: cancel one first"))
+    id.ok_or_else(|| format!("this agent has {MOST} wakeups, which is the most: cancel one first"))
 }
 
 /// Do what the tool `name` does with `arguments`.
@@ -218,39 +192,33 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Val
             let seconds = (to - from).num_seconds();
             Ok(json!({ "seconds": seconds, "words": clock::words(seconds), "from": clock::utc(from), "to": clock::utc(to) }))
         }
-        "wake_at" => {
-            let WakeAt { at, zone, note: said } = parameters(arguments)?;
-            note(&said)?;
-            let (at, zone) = read(&at, zone.as_deref())?;
-            if at <= now {
-                return Err(format!("{} has passed: a wakeup is for an instant to come", clock::utc(at)));
-            }
-            let pool = state.store.instance(&state.client).await?;
-            let id = kept(store::add(pool, &said, Some(at), None, zone.name(), at).await?)?;
-            state.changed.notify_one();
-            Ok(json!({ "id": id, "at": clock::local(at, zone) }))
-        }
-        "schedule" => {
-            let Schedule { cron, zone, note: said } = parameters(arguments)?;
+        "wakeup" => {
+            let Wake { at, zone, note: said, cron, count } = parameters(arguments)?;
             note(&said)?;
             let zone = clock::zone(zone.as_deref())?;
-            let parsed = clock::schedule(&cron, zone, now)?;
-            let next = clock::next(&parsed, zone, now).ok_or_else(|| format!("{cron:?} never fires from now on"))?;
+            let at = at.map(|at| clock::instant(&at, zone, now)).transpose()?;
             let pool = state.store.instance(&state.client).await?;
-            let id = kept(store::add(pool, &said, None, Some(cron.trim()), zone.name(), next).await?)?;
+            let (cron, remaining, next) = match (cron, count) {
+                (None, Some(_)) => return Err("`count` is how many times a wakeup fires on its `cron`, and there is no `cron`".to_string()),
+                (None, None) => {
+                    let at = at.ok_or("`at` is when the wakeup fires, and is required without `cron`")?;
+                    if at <= now {
+                        return Err(format!("{} has passed: a wakeup is for an instant to come", clock::utc(at)));
+                    }
+                    (None, None, at)
+                }
+                (Some(cron), count) => {
+                    let parsed = clock::schedule(&cron, zone, now)?;
+                    // From `at` on, and never before now: its first firing is at `at` or after.
+                    let from = at.map_or(now, |at| at.max(now)) - chrono::Duration::seconds(1);
+                    let next = clock::next(&parsed, zone, from.max(now)).ok_or_else(|| format!("{cron:?} never fires from then on"))?;
+                    let remaining = count.map(|count| i64::try_from(count).unwrap_or(i64::MAX));
+                    (Some(cron.trim().to_string()), remaining, next)
+                }
+            };
+            let id = kept(store::add(pool, &said, at, cron.as_deref(), remaining, zone.name(), next).await?)?;
             state.changed.notify_one();
             Ok(json!({ "id": id, "next": clock::local(next, zone) }))
-        }
-        "preview_schedule" => {
-            let Preview { cron, zone, count, after, before } = parameters(arguments)?;
-            let count = paging::count(count)?;
-            let zone = clock::zone(zone.as_deref())?;
-            let parsed = clock::schedule(&cron, zone, now)?;
-            let after = after.map(|after| clock::instant(&after, zone, now)).transpose()?;
-            let before = before.map(|before| clock::instant(&before, zone, now)).transpose()?;
-            let window = clock::window(&parsed, zone, after, before, count, now);
-            let firings: Vec<Value> = window.firings.iter().map(|at| json!({ "utc": clock::utc(*at), "local": clock::local(*at, zone) })).collect();
-            Ok(json!({ "firings": firings, "more_before": window.more_before, "more_after": window.more_after }))
         }
         "list_wakeups" => {
             let List { count, after, before } = parameters(arguments)?;

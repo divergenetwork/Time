@@ -100,12 +100,6 @@ pub fn next(cron: &Cron, zone: Tz, from: DateTime<Utc>) -> Option<DateTime<Utc>>
     cron.find_next_occurrence(&from.with_timezone(&zone), false).ok().map(|at| at.with_timezone(&Utc))
 }
 
-/// The last firing of `cron`, read in `zone`, before `from`, or at it
-/// where `inclusive`.
-fn previous(cron: &Cron, zone: Tz, from: DateTime<Utc>, inclusive: bool) -> Option<DateTime<Utc>> {
-    cron.find_previous_occurrence(&from.with_timezone(&zone), inclusive).ok().map(|at| at.with_timezone(&Utc))
-}
-
 /// The first `count` firings after `from`.
 fn after(cron: &Cron, zone: Tz, from: DateTime<Utc>, count: usize) -> Vec<DateTime<Utc>> {
     let mut firings = Vec::new();
@@ -116,43 +110,6 @@ fn after(cron: &Cron, zone: Tz, from: DateTime<Utc>, count: usize) -> Vec<DateTi
         at = next;
     }
     firings
-}
-
-/// A window of firings, and whether there are more on each side of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Window {
-    pub firings: Vec<DateTime<Utc>>,
-    pub more_before: bool,
-    pub more_after: bool,
-}
-
-/// The firings of `cron` strictly between `after` and `before`, either
-/// absent: the first `count` after `after`, or after `now` where neither
-/// is given; with `before` alone, the last `count` before it.
-pub fn window(cron: &Cron, zone: Tz, after: Option<DateTime<Utc>>, before: Option<DateTime<Utc>>, count: usize, now: DateTime<Utc>) -> Window {
-    if let (Some(before), None) = (before, after) {
-        let mut firings = Vec::new();
-        let mut at = before;
-        while firings.len() <= count {
-            let Some(earlier) = previous(cron, zone, at, false) else { break };
-            firings.push(earlier);
-            at = earlier;
-        }
-        let more_before = firings.len() > count;
-        firings.truncate(count);
-        firings.reverse();
-        let more_after = next(cron, zone, before - chrono::Duration::seconds(1)).is_some();
-        return Window { firings, more_before, more_after };
-    }
-    let start = after.unwrap_or(now);
-    let mut firings = self::after(cron, zone, start, count + 1);
-    if let Some(before) = before {
-        firings.retain(|at| *at < before);
-    }
-    let more_after = firings.len() > count || before.is_some_and(|before| firings.len() <= count && next(cron, zone, firings.last().copied().unwrap_or(start)).is_some_and(|at| at >= before));
-    firings.truncate(count);
-    let more_before = previous(cron, zone, start, true).is_some();
-    Window { firings, more_before, more_after }
 }
 
 #[cfg(test)]
@@ -210,20 +167,5 @@ mod tests {
         let now = at("2026-12-23T15:00:00Z");
         let cron = schedule("0 9 * * *", Tz::America__Chicago, now).expect("a schedule");
         assert_eq!(next(&cron, Tz::America__Chicago, now), Some(at("2026-12-24T15:00:00Z")));
-    }
-
-    #[test]
-    fn a_window_of_firings_reads_forward_and_back() {
-        let now = at("2026-12-23T15:00:00Z");
-        let hourly = schedule("0 * * * *", Tz::UTC, now).expect("a schedule");
-        let forward = window(&hourly, Tz::UTC, None, None, 3, now);
-        assert_eq!(forward.firings, vec![at("2026-12-23T16:00:00Z"), at("2026-12-23T17:00:00Z"), at("2026-12-23T18:00:00Z")]);
-        assert!(forward.more_after && forward.more_before);
-        let bounded = window(&hourly, Tz::UTC, Some(now), Some(at("2026-12-23T18:00:00Z")), 10, now);
-        assert_eq!(bounded.firings.len(), 2);
-        assert!(bounded.more_after, "18:00 itself is past the window");
-        let back = window(&hourly, Tz::UTC, None, Some(now), 2, now);
-        assert_eq!(back.firings, vec![at("2026-12-23T13:00:00Z"), at("2026-12-23T14:00:00Z")]);
-        assert!(back.more_before && back.more_after);
     }
 }

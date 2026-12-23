@@ -6,11 +6,13 @@
 //! 1. **The message is `<Time>`, the words, `</Time>`**, a line each,
 //!    the words saying which wakeup it is, its note, and when it was
 //!    for: [`text`].
-//! 2. **A wakeup fires once its time comes.** One that fires once is
-//!    then gone; a schedule fires next at its next time after now.
+//! 2. **A wakeup fires once its time comes.** One with no cron is then
+//!    gone. One with a cron fires next at its next time after now, and
+//!    is gone once it has fired as many times as its count says.
 //! 3. **One that comes due while the tool is not running fires as it
-//!    starts**, once, and says how late it is. A schedule fires once for
-//!    every firing it missed, not once each.
+//!    starts**, once, and says how late it is. One with a cron fires once
+//!    for every firing it missed, not once each, and that is one firing
+//!    of its count.
 //! 4. **A message that is not delivered is sent again** a [`RETRY`]
 //!    later, until it is, or the wakeup is cancelled.
 //! 5. **Nothing waits longer than it must**: the next to fire is looked
@@ -36,15 +38,20 @@ const LATE: i64 = 60;
 const LONGEST: Duration = Duration::from_secs(3600);
 
 /// The message a wakeup sends, firing at `now`: rule 1. `then` is the
-/// firing after this one, where it is a schedule.
+/// firing after this one, where it has one.
 pub fn text(wakeup: &Wakeup, now: DateTime<Utc>, then: Option<DateTime<Utc>>) -> String {
     let zone: Tz = wakeup.zone.parse().unwrap_or(Tz::UTC);
     let mut words = match &wakeup.cron {
         None => format!("Wakeup {}: {}\nIt was set for {}.", wakeup.id, wakeup.note, clock::local(wakeup.next, zone)),
         Some(cron) => {
-            let mut words = format!("Schedule {} ({cron}, {}): {}\nThis firing is for {}.", wakeup.id, wakeup.zone, wakeup.note, clock::local(wakeup.next, zone));
-            if let Some(then) = then {
-                words.push_str(&format!(" The next is {}.", clock::local(then, zone)));
+            let mut words = format!("Wakeup {} ({cron}, {}): {}\nThis firing is for {}.", wakeup.id, wakeup.zone, wakeup.note, clock::local(wakeup.next, zone));
+            match (then, wakeup.remaining) {
+                (_, Some(1)) | (None, _) => words.push_str(" It is the last."),
+                (Some(then), Some(remaining)) => {
+                    let more = remaining - 1;
+                    words.push_str(&format!(" The next is {}. It fires {more} more time{}.", clock::local(then, zone), if more == 1 { "" } else { "s" }));
+                }
+                (Some(then), None) => words.push_str(&format!(" The next is {}.", clock::local(then, zone))),
             }
             words
         }
@@ -90,13 +97,14 @@ async fn round(state: &Shared, held: &mut HashMap<i64, DateTime<Utc>>) -> Result
             (Some(cron), Ok(zone)) => clock::schedule(cron, zone, now).ok().map(|cron| (cron, zone)),
             _ => None,
         };
-        let then = schedule.as_ref().and_then(|(cron, zone)| clock::next(cron, *zone, now));
+        // Its last firing, where it counts them, has no next.
+        let then = if wakeup.remaining == Some(1) { None } else { schedule.as_ref().and_then(|(cron, zone)| clock::next(cron, *zone, now)) };
         match state.civilization.tell(&state.client, agent, &text(&wakeup, now, then)).await {
             Ok(()) => {
                 held.remove(&wakeup.id);
                 match (&wakeup.cron, then) {
                     (Some(_), Some(then)) => store::advance(pool, wakeup.id, then).await?,
-                    // Fired once, or a schedule that never fires again.
+                    // Fired once, fired its last, or a cron that never fires again.
                     _ => {
                         store::remove(pool, wakeup.id).await?;
                     }
@@ -131,13 +139,17 @@ mod tests {
 
     #[test]
     fn a_wakeup_says_its_note_between_time_tags() {
-        let once = Wakeup { id: 3, note: "check the deploy".into(), at: Some(at("2026-12-24T15:00:00Z")), cron: None, zone: "America/Chicago".into(), next: at("2026-12-24T15:00:00Z") };
+        let once = Wakeup { id: 3, note: "check the deploy".into(), at: Some(at("2026-12-24T15:00:00Z")), cron: None, remaining: None, zone: "America/Chicago".into(), next: at("2026-12-24T15:00:00Z") };
         assert_eq!(text(&once, at("2026-12-24T15:00:05Z"), None), "<Time>\nWakeup 3: check the deploy\nIt was set for 2026-12-24T09:00:00-06:00.\n</Time>");
         assert_eq!(text(&once, at("2026-12-24T17:00:00Z"), None), "<Time>\nWakeup 3: check the deploy\nIt was set for 2026-12-24T09:00:00-06:00.\nIt comes 2 hours late.\n</Time>");
-        let daily = Wakeup { id: 4, note: "stand-up".into(), at: None, cron: Some("0 9 * * *".into()), zone: "UTC".into(), next: at("2026-12-24T09:00:00Z") };
+        let daily = Wakeup { id: 4, note: "stand-up".into(), at: None, cron: Some("0 9 * * *".into()), remaining: None, zone: "UTC".into(), next: at("2026-12-24T09:00:00Z") };
         assert_eq!(
             text(&daily, at("2026-12-24T09:00:01Z"), Some(at("2026-12-25T09:00:00Z"))),
-            "<Time>\nSchedule 4 (0 9 * * *, UTC): stand-up\nThis firing is for 2026-12-24T09:00:00Z. The next is 2026-12-25T09:00:00Z.\n</Time>"
+            "<Time>\nWakeup 4 (0 9 * * *, UTC): stand-up\nThis firing is for 2026-12-24T09:00:00Z. The next is 2026-12-25T09:00:00Z.\n</Time>"
         );
+        let counted = Wakeup { remaining: Some(3), ..daily.clone() };
+        assert!(text(&counted, at("2026-12-24T09:00:01Z"), Some(at("2026-12-25T09:00:00Z"))).contains("The next is 2026-12-25T09:00:00Z. It fires 2 more times."));
+        let last = Wakeup { remaining: Some(1), ..daily };
+        assert!(text(&last, at("2026-12-24T09:00:01Z"), None).contains("It is the last."));
     }
 }
