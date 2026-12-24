@@ -1,7 +1,7 @@
 # Releases Time's image, `time`, to registry.diverge.network, by
 # hand: Actions, this workflow, Run workflow.
 #
-# Its version is the `version` of `Time/Cargo.toml`. It is tagged with
+# Its version is the `version` of `Cargo.toml`. It is tagged with
 # that and with `latest`. What it does is `release-image.yml`.
 
 name: release time
@@ -23,5 +23,5 @@ jobs:
     uses: ./.github/workflows/release-image.yml
     with:
       image: time
-      folder: Time
+      folder: .
       namespace: diverge

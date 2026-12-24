@@ -13,7 +13,7 @@ instant or on a cron schedule, with a chat message.
 | `list_wakeups` | the agent's wakeups |
 | `cancel_wakeup` | cancels one |
 
-The [document](Time/.diverge/DIVERGE.md) says how to give an agent the
+The [document](.diverge/DIVERGE.md) says how to give an agent the
 tool, and the rest.
 
 What follows is for building and releasing the image.
@@ -22,13 +22,13 @@ What follows is for building and releasing the image.
 
 ```sh
 cargo check --locked
-podman build -f Time/Containerfile .
+podman build -f Containerfile .
 ```
 
 ## Releasing
 
 By hand: Actions, `release time`, Run workflow. The image's version is
-the `version` of `Time/Cargo.toml`.
+the `version` of `Cargo.toml`.
 
 ## License
 
