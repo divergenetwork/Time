@@ -32,8 +32,7 @@ impl Civilization {
     /// away. A connection found gone is forgotten.
     pub async fn tell(&self, client: &Client, agent: &key::Agent, text: &str) -> Result<(), String> {
         let request = message::client::request::Frame {
-            agent: message::client::request::Recipient::Here(reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index }),
-            account: None,
+            agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index },
             message: message::client::request::Message::Chat { content: vec![ContentBlock::text(text)] },
             watch: None,
             relay: None,
