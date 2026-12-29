@@ -132,7 +132,7 @@ pub fn all() -> Vec<Tool> {
             "wakeup",
             "Wake this agent with a chat message between <Time> and </Time> that says the wakeup's id and its note, and starts the agent if it is not running. Without `cron`, it fires once, at `at`. With `cron`, a cron expression read in `zone`, it fires on it from `at` on, or from now, `count` times or until it is cancelled, at most once a minute, and each message says when the next is. Answers its `id` and its `next` firing. At most 100 wakeups are kept at once.",
         ),
-        tool::<List>("list_wakeups", "This agent's wakeups, by id, a page at a time: each one's `id`, `note`, `zone` and `next` firing, its `at`, and its `cron` and `remaining` firings where it has them. `more_before` and `more_after` say whether there are more."),
+        tool::<List>("list_wakeups", "This agent's wakeups, by id, a page at a time: each one's `id`, `note`, `zone` and `next` firing, its `at`, and its `cron` and `remaining` firings where it has them. One whose message was refused fires no more, and has `refused`, why, in place of `next`. `more_before` and `more_after` say whether there are more."),
         tool::<Cancel>("cancel_wakeup", "Cancel a wakeup by its id: it fires no more."),
     ]
 }
@@ -140,7 +140,11 @@ pub fn all() -> Vec<Tool> {
 /// A wakeup, as it is listed.
 fn listed(wakeup: &Wakeup) -> Value {
     let zone = clock::zone(Some(&wakeup.zone)).unwrap_or(chrono_tz::Tz::UTC);
-    let mut value = json!({ "id": wakeup.id, "note": wakeup.note, "zone": wakeup.zone, "next": clock::local(wakeup.next, zone) });
+    let mut value = json!({ "id": wakeup.id, "note": wakeup.note, "zone": wakeup.zone });
+    match &wakeup.refused {
+        None => value["next"] = json!(clock::local(wakeup.next, zone)),
+        Some(why) => value["refused"] = json!(why),
+    }
     if let Some(at) = wakeup.at {
         value["at"] = json!(clock::local(at, zone));
     }
