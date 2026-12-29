@@ -15,8 +15,9 @@
 //!    of its count.
 //! 4. **A message that fails is sent again** a [`RETRY`] later, until it
 //!    is delivered, or the wakeup is cancelled. **One that is refused is
-//!    not**: the wakeup, on a cron or not, fires no more, and is kept with
-//!    why, for the agent to read.
+//!    not**: that firing is over, and counts. A wakeup on a cron fires
+//!    next at its next time; one with no firing left is kept with why, for
+//!    the agent to read.
 //! 5. **Nothing waits longer than it must**: the next to fire is looked
 //!    for again whenever a wakeup is made or cancelled.
 
@@ -114,9 +115,9 @@ async fn round(state: &Shared, held: &mut HashMap<i64, DateTime<Utc>>) -> Result
                 }
             }
             Err(Failure::Refused(why)) => {
-                eprintln!("wakeups: wakeup {} was refused, and fires no more: {why}", wakeup.id);
+                eprintln!("wakeups: wakeup {} was refused, and is not sent again: {why}", wakeup.id);
                 held.remove(&wakeup.id);
-                store::refuse(pool, wakeup.id, &why).await?;
+                store::refuse(pool, wakeup.id, &why, then).await?;
             }
             Err(Failure::Failed(failure)) => {
                 eprintln!("wakeups: wakeup {} was not delivered, and is sent again in a minute: {failure}", wakeup.id);
@@ -147,10 +148,10 @@ mod tests {
 
     #[test]
     fn a_wakeup_says_its_note_between_time_tags() {
-        let once = Wakeup { id: 3, note: "check the deploy".into(), at: Some(at("2026-12-24T15:00:00Z")), cron: None, remaining: None, zone: "America/Chicago".into(), next: at("2026-12-24T15:00:00Z"), refused: None };
+        let once = Wakeup { id: 3, note: "check the deploy".into(), at: Some(at("2026-12-24T15:00:00Z")), cron: None, remaining: None, zone: "America/Chicago".into(), next: at("2026-12-24T15:00:00Z"), refused: None, over: false };
         assert_eq!(text(&once, at("2026-12-24T15:00:05Z"), None), "<Time>\nWakeup 3: check the deploy\nIt was set for 2026-12-24T09:00:00-06:00.\n</Time>");
         assert_eq!(text(&once, at("2026-12-24T17:00:00Z"), None), "<Time>\nWakeup 3: check the deploy\nIt was set for 2026-12-24T09:00:00-06:00.\nIt comes 2 hours late.\n</Time>");
-        let daily = Wakeup { id: 4, note: "stand-up".into(), at: None, cron: Some("0 9 * * *".into()), remaining: None, zone: "UTC".into(), next: at("2026-12-24T09:00:00Z"), refused: None };
+        let daily = Wakeup { id: 4, note: "stand-up".into(), at: None, cron: Some("0 9 * * *".into()), remaining: None, zone: "UTC".into(), next: at("2026-12-24T09:00:00Z"), refused: None, over: false };
         assert_eq!(
             text(&daily, at("2026-12-24T09:00:01Z"), Some(at("2026-12-25T09:00:00Z"))),
             "<Time>\nWakeup 4 (0 9 * * *, UTC): stand-up\nThis firing is for 2026-12-24T09:00:00Z. The next is 2026-12-25T09:00:00Z.\n</Time>"

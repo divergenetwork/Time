@@ -15,8 +15,9 @@
 //! 3. **An agent has at most [`MOST`] wakeups**, of both kinds: one
 //!    more is refused, in the one statement that counts them.
 //! 4. **A wakeup is kept until it is cancelled, or has fired its last.**
-//! 5. **A wakeup whose message was refused is never due again**, and is
-//!    kept with why, for its agent to read, until it is cancelled.
+//! 5. **A message refused is that one firing's alone**: a wakeup that
+//!    fires again does, at its next. One that does not is `over`: kept
+//!    with why, for its agent to read, until it is cancelled.
 
 use chrono::{DateTime, Utc};
 use diverge_sdk::container_proxy::inside::{Client, Scope};
@@ -31,7 +32,7 @@ pub const MOST: i64 = 100;
 /// The wakeups: rules 1 and 2. One with no cron fires once, at `at`; one
 /// with a cron fires from `at` on, and only one with a cron counts its
 /// firings.
-pub const WAKEUPS: &str = "create table if not exists wakeups (id bigint generated always as identity primary key, note text not null, at timestamptz, cron text, zone text not null, next timestamptz not null, remaining bigint, created timestamptz not null default now(), refused text, check (at is not null or cron is not null), check (remaining is null or (cron is not null and remaining > 0)))";
+pub const WAKEUPS: &str = "create table if not exists wakeups (id bigint generated always as identity primary key, note text not null, at timestamptz, cron text, zone text not null, next timestamptz not null, remaining bigint, created timestamptz not null default now(), refused text, over boolean not null default false, check (at is not null or cron is not null), check (remaining is null or (cron is not null and remaining > 0)))";
 
 /// A wakeup: rule 1.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -51,8 +52,11 @@ pub struct Wakeup {
     pub zone: String,
     /// When it fires next.
     pub next: DateTime<Utc>,
-    /// Why its message was refused, where it was: rule 5.
+    /// Why the message of its last firing was refused, where it was:
+    /// rule 5.
     pub refused: Option<String>,
+    /// Whether it fires no more: rule 5.
+    pub over: bool,
 }
 
 /// What a database's failure says.
@@ -82,10 +86,10 @@ impl Store {
 }
 
 /// A row, as a wakeup.
-type Row = (i64, String, Option<DateTime<Utc>>, Option<String>, Option<i64>, String, DateTime<Utc>, Option<String>);
+type Row = (i64, String, Option<DateTime<Utc>>, Option<String>, Option<i64>, String, DateTime<Utc>, Option<String>, bool);
 
-fn wakeup((id, note, at, cron, remaining, zone, next, refused): Row) -> Wakeup {
-    Wakeup { id, note, at, cron, remaining, zone, next, refused }
+fn wakeup((id, note, at, cron, remaining, zone, next, refused, over): Row) -> Wakeup {
+    Wakeup { id, note, at, cron, remaining, zone, next, refused, over }
 }
 
 /// Keep a wakeup, and say its id: rules 2 and 3. `None` where the agent
@@ -106,31 +110,36 @@ pub async fn add(pool: &PgPool, note: &str, at: Option<DateTime<Utc>>, cron: Opt
 
 /// Every wakeup, by id.
 pub async fn all(pool: &PgPool) -> Result<Vec<Wakeup>, String> {
-    let rows: Vec<Row> = sqlx::query_as("select id, note, at, cron, remaining, zone, next, refused from wakeups order by id").fetch_all(pool).await.map_err(failed)?;
+    let rows: Vec<Row> = sqlx::query_as("select id, note, at, cron, remaining, zone, next, refused, over from wakeups order by id").fetch_all(pool).await.map_err(failed)?;
     Ok(rows.into_iter().map(wakeup).collect())
 }
 
 /// Every wakeup due at `now`, the soonest first.
 pub async fn due(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<Wakeup>, String> {
-    let rows: Vec<Row> = sqlx::query_as("select id, note, at, cron, remaining, zone, next, refused from wakeups where next <= $1 and refused is null order by next, id").bind(now).fetch_all(pool).await.map_err(failed)?;
+    let rows: Vec<Row> = sqlx::query_as("select id, note, at, cron, remaining, zone, next, refused, over from wakeups where next <= $1 and not over order by next, id").bind(now).fetch_all(pool).await.map_err(failed)?;
     Ok(rows.into_iter().map(wakeup).collect())
 }
 
 /// When the soonest wakeup fires, where there is one.
 pub async fn soonest(pool: &PgPool) -> Result<Option<DateTime<Utc>>, String> {
-    sqlx::query_scalar("select min(next) from wakeups where refused is null").fetch_one(pool).await.map_err(failed)
+    sqlx::query_scalar("select min(next) from wakeups where not over").fetch_one(pool).await.map_err(failed)
 }
 
 /// It fired on its cron: it fires next at `next`, one time fewer where it
 /// counts its firings.
 pub async fn advance(pool: &PgPool, id: i64, next: DateTime<Utc>) -> Result<(), String> {
-    sqlx::query("update wakeups set next = $2, remaining = remaining - 1 where id = $1").bind(id).bind(next).execute(pool).await.map_err(failed)?;
+    sqlx::query("update wakeups set next = $2, remaining = remaining - 1, refused = null where id = $1").bind(id).bind(next).execute(pool).await.map_err(failed)?;
     Ok(())
 }
 
-/// Its message was refused, and `why`: rule 5.
-pub async fn refuse(pool: &PgPool, id: i64, why: &str) -> Result<(), String> {
-    sqlx::query("update wakeups set refused = $2 where id = $1").bind(id).bind(why).execute(pool).await.map_err(failed)?;
+/// The message of its firing was refused, and `why`: rule 5. It fires
+/// next at `next`, that firing counted, or is over where there is none.
+pub async fn refuse(pool: &PgPool, id: i64, why: &str, next: Option<DateTime<Utc>>) -> Result<(), String> {
+    let statement = match next {
+        Some(_) => "update wakeups set refused = $2, next = $3, remaining = remaining - 1 where id = $1",
+        None => "update wakeups set refused = $2, over = $3 is null where id = $1",
+    };
+    sqlx::query(statement).bind(id).bind(why).bind(next).execute(pool).await.map_err(failed)?;
     Ok(())
 }
 
@@ -147,7 +156,7 @@ mod tests {
     /// Against a server `TIME_TEST_POSTGRES` names, as
     /// `postgres://user@127.0.0.1:5432`. Without it, nothing is tested.
     #[tokio::test]
-    async fn a_wakeup_refused_is_never_due_again_and_is_still_listed() {
+    async fn a_refusal_ends_a_wakeup_that_fires_once_and_not_one_that_repeats() {
         let Ok(url) = std::env::var("TIME_TEST_POSTGRES") else { return };
         let admin = PgPool::connect(&format!("{url}/postgres")).await.expect("the server");
         let name = format!("time_{}", std::process::id());
@@ -156,16 +165,24 @@ mod tests {
         sqlx::query(WAKEUPS).execute(&pool).await.expect("the table");
         let at = |seconds: i64| DateTime::from_timestamp(1_800_000_000 + seconds, 0).expect("a time");
         let once = add(&pool, "once", Some(at(0)), None, None, "UTC", at(0)).await.expect("kept").expect("an id");
-        let daily = add(&pool, "daily", None, Some("0 9 * * *"), None, "UTC", at(5)).await.expect("kept").expect("an id");
+        let daily = add(&pool, "daily", None, Some("0 9 * * *"), Some(3), "UTC", at(5)).await.expect("kept").expect("an id");
         assert_eq!(due(&pool, at(10)).await.expect("due").len(), 2);
-        refuse(&pool, once, "not authorized").await.expect("refused");
-        assert_eq!(due(&pool, at(10)).await.expect("due").iter().map(|wakeup| wakeup.id).collect::<Vec<_>>(), [daily]);
-        assert_eq!(soonest(&pool).await.expect("soonest"), Some(at(5)));
-        refuse(&pool, daily, "not authorized").await.expect("refused");
-        assert!(due(&pool, at(1_000_000)).await.expect("due").is_empty());
+        // Once: over, and still listed with why.
+        refuse(&pool, once, "not authorized", None).await.expect("refused");
+        // On a cron: that firing alone, which counts, and the next is due.
+        refuse(&pool, daily, "not authorized", Some(at(100))).await.expect("refused");
+        assert!(due(&pool, at(10)).await.expect("due").is_empty());
+        assert_eq!(soonest(&pool).await.expect("soonest"), Some(at(100)));
+        assert_eq!(due(&pool, at(100)).await.expect("due").iter().map(|wakeup| wakeup.id).collect::<Vec<_>>(), [daily]);
+        let listed = all(&pool).await.expect("all");
+        assert_eq!(listed.iter().map(|wakeup| (wakeup.refused.as_deref(), wakeup.over, wakeup.remaining)).collect::<Vec<_>>(), [(Some("not authorized"), true, None), (Some("not authorized"), false, Some(2))]);
+        // The next delivered clears why.
+        advance(&pool, daily, at(200)).await.expect("advanced");
+        let listed = all(&pool).await.expect("all");
+        assert_eq!((listed[1].refused.as_deref(), listed[1].remaining), (None, Some(1)));
+        // Its last, refused, is over too.
+        refuse(&pool, daily, "not authorized", None).await.expect("refused");
         assert_eq!(soonest(&pool).await.expect("soonest"), None);
-        let all = all(&pool).await.expect("all");
-        assert!(all.len() == 2 && all.iter().all(|wakeup| wakeup.refused.as_deref() == Some("not authorized")));
         assert!(remove(&pool, once).await.expect("cancelled"));
     }
 }

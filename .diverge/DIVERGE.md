@@ -91,8 +91,8 @@ One given a count also says how many more times it fires, and its last says it i
   a cron that missed several firings comes once, not once for each.
 - **A message that fails to be delivered is sent again every minute** until it is, or the wakeup is
   cancelled.
-- **A message your authorizer refuses is not sent again.** That wakeup fires no more, on a cron or not, and
-  `list_wakeups` says why.
+- **A message your authorizer refuses is not sent again**, and `list_wakeups` says why. A wakeup on a cron still
+  comes at its next time.
 - **A wakeup without a cron fires once and is gone. One on a cron fires until its count is done, or it
   is cancelled.**
 
@@ -117,7 +117,7 @@ then.
 
 | what you see | why, and what to do |
 |---|---|
-| `list_wakeups` says a wakeup was `refused` | the template's `authorizer` does not allow `agents/message`. Make a template with one that does, and have the agent set the wakeup again |
+| `list_wakeups` says a wakeup was `refused` | the template's `authorizer` does not allow `agents/message`. Make a template with one that does. A wakeup that was to fire once must be set again |
 | a wakeup is past its `next`, and has not come | the message is failing. The tool tries each minute, and each try is in its log |
 
 Source: [github.com/divergenetwork/Time](https://github.com/divergenetwork/Time).
