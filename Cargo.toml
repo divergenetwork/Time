@@ -20,7 +20,6 @@ axum = { version = "0.8.9" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 chrono-tz = { version = "0.10.4" }
 croner = { version = "5.1.1" }
-interim = { version = "0.2.3", features = ["chrono_0_4"] }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3" }
 serde = { version = "1.0.229", features = ["derive"] }

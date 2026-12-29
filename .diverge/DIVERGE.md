@@ -51,12 +51,15 @@ An agent sees each tool as `time_<name>`.
 | tool | what it does |
 |---|---|
 | `now` | the time now, in UTC, as a Unix time, and in a time zone it names |
-| `convert` | reads a time, written as `2026-12-24T09:00:00-06:00` or in words such as `next Tuesday 9am`, and says it in another zone |
-| `duration` | the time from one moment to another, in seconds and in words |
+| `convert` | says a time in another zone, or when a duration from now is |
+| `duration` | the time from one moment to another, in seconds and as an ISO 8601 duration |
 | `wakeup` | wakes the agent with a note: once, at an instant to come; or on a cron expression such as `0 9 * * 1-5`, read in a time zone, from an instant on, a number of times or until it is cancelled |
 | `list_wakeups` | the agent's wakeups, a page at a time |
 | `cancel_wakeup` | cancels a wakeup |
 
+- **A time is written in ISO 8601**: `2026-12-24T09:00:00-06:00`, or without the offset in a time zone it names.
+- **Or as a duration from now**, in ISO 8601 or in Prometheus's form: `PT15M` or `15m`, `P2D` or `2d`. Words such as
+  `tomorrow 9am` are refused.
 - **Time zones are named as the IANA database names them**: `UTC`, `America/Chicago`, `Europe/Paris`.
   Where none is named, it is UTC.
 - **A wakeup on a cron fires at most once a minute.** One that would fire more often is refused.

@@ -40,10 +40,12 @@ pub struct Now {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Convert {
-    /// The time: RFC 3339, as `2026-12-24T09:00:00-06:00`, or words, as
-    /// `next Tuesday 9am` or `in 3 hours`.
+    /// ISO 8601, `2026-12-24T09:00:00-06:00`, or in `from` without the
+    /// offset; or a duration from now, ISO 8601 or Prometheus, `PT15M` or
+    /// `15m`, `P2D` or `2d`.
     pub time: String,
-    /// The zone words are read in: `UTC` where absent.
+    /// The zone of a `time` without an offset, as `America/Chicago`: `UTC`
+    /// where absent.
     #[serde(default)]
     pub from: Option<String>,
     /// The zone to say the time in: `UTC` where absent.
@@ -55,11 +57,14 @@ pub struct Convert {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Between {
-    /// The first time, as `convert` reads one.
+    /// The first time: ISO 8601, `2026-12-24T09:00:00-06:00`, or in `zone`
+    /// without the offset; or a duration from now, ISO 8601 or Prometheus,
+    /// `PT15M` or `15m`, `P2D` or `2d`.
     pub from: String,
-    /// The second time, as `convert` reads one.
+    /// The second time, as `from`.
     pub to: String,
-    /// The zone words are read in: `UTC` where absent.
+    /// The zone of times without an offset, as `America/Chicago`: `UTC`
+    /// where absent.
     #[serde(default)]
     pub zone: Option<String>,
 }
@@ -68,13 +73,14 @@ pub struct Between {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Wake {
-    /// When, as `convert` reads a time. Without `cron`, the instant it
-    /// fires, which is required and must be to come. With `cron`, when
-    /// it starts firing: now where absent.
+    /// ISO 8601, `2026-12-24T09:00:00-06:00`, or in `zone` without the
+    /// offset; or a duration from now, ISO 8601 or Prometheus, `PT15M` or
+    /// `15m`, `P2D` or `2d`. Required without `cron`, and to come; with
+    /// `cron`, when it starts firing: now where absent.
     #[serde(default)]
     pub at: Option<String>,
-    /// The zone words and `cron` are read in, and it says its times in:
-    /// `UTC` where absent.
+    /// The zone of `cron`, of an `at` without an offset, and of the times
+    /// it says, as `America/Chicago`: `UTC` where absent.
     #[serde(default)]
     pub zone: Option<String>,
     /// What it says when it fires: 1 to 1000 characters.
@@ -119,9 +125,9 @@ pub struct Cancel {
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
-        tool::<Now>("now", "The time now: `utc`, in RFC 3339, `unix`, in seconds, and, where `zone` is given, `local`, the time there with its offset."),
-        tool::<Convert>("convert", "Read a time, RFC 3339 or words such as `next Tuesday 9am` or `in 3 hours`, and say it: `utc`, `unix`, and `local`, in the zone `to`. Words are read in the zone `from`, from now."),
-        tool::<Between>("duration", "The duration from one time to another: `seconds`, negative where `to` is before `from`, and `words`, such as `3 days, 4 hours and 5 seconds`."),
+        tool::<Now>("now", "The time now: `utc`, in ISO 8601, `unix`, in seconds, and, where `zone` is given, `local`, the time there with its offset."),
+        tool::<Convert>("convert", "Say a time in another zone: `utc`, `unix`, and `local`, in the zone `to`."),
+        tool::<Between>("duration", "The duration from one time to another: `seconds`, negative where `to` is before `from`, and `duration`, in ISO 8601 with no sign."),
         tool::<Wake>(
             "wakeup",
             "Wake this agent with a chat message between <Time> and </Time> that says the wakeup's id and its note, and starts the agent if it is not running. Without `cron`, it fires once, at `at`. With `cron`, a cron expression read in `zone`, it fires on it from `at` on, or from now, `count` times or until it is cancelled, at most once a minute, and each message says when the next is. Answers its `id` and its `next` firing. At most 100 wakeups are kept at once.",
@@ -129,12 +135,6 @@ pub fn all() -> Vec<Tool> {
         tool::<List>("list_wakeups", "This agent's wakeups, by id, a page at a time: each one's `id`, `note`, `zone` and `next` firing, its `at`, and its `cron` and `remaining` firings where it has them. `more_before` and `more_after` say whether there are more."),
         tool::<Cancel>("cancel_wakeup", "Cancel a wakeup by its id: it fires no more."),
     ]
-}
-
-/// A time read in `zone`, and the time now.
-fn read(text: &str, zone: Option<&str>) -> Result<(chrono::DateTime<Utc>, chrono_tz::Tz), String> {
-    let zone = clock::zone(zone)?;
-    Ok((clock::instant(text, zone, Utc::now())?, zone))
 }
 
 /// A wakeup, as it is listed.
@@ -182,15 +182,17 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Val
         }
         "convert" => {
             let Convert { time, from, to } = parameters(arguments)?;
-            let (at, _) = read(&time, from.as_deref())?;
+            let at = clock::instant(&time, clock::zone(from.as_deref())?, now)?;
             let to = clock::zone(to.as_deref())?;
             Ok(json!({ "utc": clock::utc(at), "unix": at.timestamp(), "local": clock::local(at, to), "zone": to.name() }))
         }
         "duration" => {
             let Between { from, to, zone } = parameters(arguments)?;
-            let ((from, _), (to, _)) = (read(&from, zone.as_deref())?, read(&to, zone.as_deref())?);
+            let zone = clock::zone(zone.as_deref())?;
+            // Both from the one now, so that `0s` to `15m` is fifteen minutes.
+            let (from, to) = (clock::instant(&from, zone, now)?, clock::instant(&to, zone, now)?);
             let seconds = (to - from).num_seconds();
-            Ok(json!({ "seconds": seconds, "words": clock::words(seconds), "from": clock::utc(from), "to": clock::utc(to) }))
+            Ok(json!({ "seconds": seconds, "duration": clock::duration(from, to, zone), "from": clock::utc(from), "to": clock::utc(to) }))
         }
         "wakeup" => {
             let Wake { at, zone, note: said, cron, count } = parameters(arguments)?;
@@ -293,6 +295,22 @@ mod tests {
         for tool in &all {
             let description = tool.description.as_deref().unwrap_or_default();
             assert!(!description.is_empty() && !description.contains('\n') && !description.contains("  "), "{}", tool.name);
+        }
+    }
+
+    /// An agent knows the forms of a time from the schema alone, and each
+    /// form stated is read.
+    #[test]
+    fn a_time_states_the_forms_it_is_read_in() {
+        for (name, parameter) in [("convert", "time"), ("duration", "from"), ("wakeup", "at")] {
+            let all = all();
+            let schema = &all.iter().find(|tool| tool.name == name).expect("the tool").input_schema;
+            let said = schema["properties"][parameter]["description"].as_str().expect("a description");
+            for form in ["2026-12-24T09:00:00-06:00", "PT15M", "15m", "P2D", "2d"] {
+                assert!(said.contains(&format!("`{form}`")), "{name} {parameter}: {form}");
+                clock::instant(form, chrono_tz::Tz::UTC, Utc::now()).expect(form);
+            }
+            assert!(said.contains("ISO 8601") && said.contains("Prometheus"), "{name} {parameter}");
         }
     }
 

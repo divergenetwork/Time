@@ -7,7 +7,7 @@ instant or on a cron schedule, with a chat message.
 | tool | what it does |
 |---|---|
 | `now` | the time now, in UTC and in a zone |
-| `convert` | reads a time, written exactly or in words, and says it in a zone |
+| `convert` | reads a time, in ISO 8601 or as a duration from now such as `15m`, and says it in a zone |
 | `duration` | the time between two moments |
 | `wakeup` | wakes the agent once at an instant, or on a cron schedule, a number of times or until cancelled |
 | `list_wakeups` | the agent's wakeups |
