@@ -8,6 +8,9 @@ use diverge_sdk::wire::client::handle::Handle;
 use rmcp::model::ContentBlock;
 use tokio::sync::Mutex;
 
+/// Why Time makes its one request, as each says.
+const WHY: &str = "Waking the agent with a wakeup it set for itself in Time";
+
 /// The connection to the civilization: dialled on first use, and again
 /// when an ask finds it gone.
 #[derive(Default)]
@@ -35,6 +38,7 @@ impl Civilization {
             agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index },
             message: message::client::request::Message::Chat { content: vec![ContentBlock::text(text)] },
             watch: None,
+            justification: Some(WHY.to_string()),
             relay: None,
         };
         let handle = self.handle(client).await?;

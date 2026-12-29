@@ -23,20 +23,23 @@ on a cron schedule, such as every weekday at nine.
 
 ## Setting it up
 
-The tool takes no arguments. Make its template, and give it to each agent that should have it:
+Make a tool template, and attach it to each agent that should have it, or list it in the `tools` of an agent
+template:
 
-```bash
-diverge run tools templates create '{
+```json
+{
   "image": {"digest": "sha256:<this image's digest>",
             "references": [{"registry": "registry.diverge.network", "name": "diverge/time"}]},
   "extra_memory": 0,
   "extra_disk": 0,
-  "arguments": {}
-}'
-# {"created":"<tool template id>"}
-diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
+  "arguments": {},
+  "authorizer": "admin"
+}
 ```
 
+- **`arguments`** is empty: it takes none.
+- **`authorizer`** must let it message its agent, or no wakeup ever comes: see
+  [What it is allowed to do](#what-it-is-allowed-to-do).
 - **Each agent has a Time of its own**, with its own wakeups.
 - **It keeps running while the agent has it**, so a wakeup comes on time whether the agent is running or
   not.
@@ -90,11 +93,25 @@ One given a count also says how many more times it fires, and its last says it i
 
 ## What it is allowed to do
 
-- **Message the agent that has it**: the messages above.
+What its template's `authorizer` allows. It makes one request, and gives a justification with it:
+
+| request | what for |
+|---|---|
+| `agents/message`, to the agent that has it | the messages above |
+
+`"admin"` allows that, and everything else on your civilization. To allow it only that, name an authorizer tool
+of yours that does. With `"none"` it tells the time, and wakes nobody.
 
 ## What it keeps
 
-The agent's wakeups, each with its note, for as long as the agent has the tool. Take the
-tool from the agent, or delete the agent, and they are gone.
+The agent's wakeups, each with its note. They are deleted with the tool or with the agent. Detached from its
+agent, the tool stops and keeps them: attached again, it goes on with them, and one that came meanwhile comes
+then.
+
+## If it does not work
+
+**A wakeup never comes, though `list_wakeups` still shows it past its time**: the message is not being delivered.
+The tool tries each minute, and each try is in its log as an `agents/message` request. Where the log says it was
+not authorized, the template's `authorizer` does not allow it: make a template with one that does.
 
 Source: [github.com/divergenetwork/Time](https://github.com/divergenetwork/Time).
