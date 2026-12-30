@@ -1,10 +1,10 @@
 //! What every door of the program shares.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use diverge_sdk::civilization::key;
 use diverge_sdk::container_proxy::inside::Client;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OnceCell};
 
 use crate::civilization::Civilization;
 use crate::store::Store;
@@ -21,7 +21,7 @@ pub struct State {
     /// The wakeups.
     pub store: Store,
     /// The agent this Time is of, once it is registered.
-    pub agent: OnceLock<key::Agent>,
+    pub agent: OnceCell<key::Agent>,
     /// Told whenever the wakeups change, so that the next to fire is
     /// looked for again.
     pub changed: Notify,
